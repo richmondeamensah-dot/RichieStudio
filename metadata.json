@@ -1,0 +1,5 @@
+{
+  "name": "CB - Budgeting Tool",
+  "description": "A comprehensive Financial Planning and Analysis platform with real-time dashboarding, scenario planning, P&L reporting, and AI-driven insights. Supports Google Sheets and CSV data integration.",
+  "requestFramePermissions": []
+}
