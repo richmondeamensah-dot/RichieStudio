@@ -16,34 +16,95 @@
             theme: {
                 extend: {
                     colors: {
-                        "primary": "#137fec",
-                        "background-light": "#f8fafc",
-                        "background-dark": "#0f172a",
-                        "surface-dark": "#1e293b",
+                        "primary":              "#137fec",
+                        "primary-hover":        "#0f6fd4",
+                        "primary-muted":        "rgba(19,127,236,0.15)",
+                        "background-light":     "#f8fafc",
+                        "background-dark":      "#0f172a",
+                        "surface-dark":         "#1e293b",
+                        "surface-dark-2":       "#162032",
                         "surface-dark-highlight": "#334155",
-                        "border-dark": "#334155",
+                        "border-dark":          "#334155",
+                        "border-dark-subtle":   "#243044",
+                        "text-primary-dark":    "#f1f5f9",
+                        "text-secondary-dark":  "#94a3b8",
+                        "text-muted-dark":      "#64748b",
+                        "success":              "#22c55e",
+                        "success-muted":        "rgba(34,197,94,0.15)",
+                        "warning":              "#f59e0b",
+                        "warning-muted":        "rgba(245,158,11,0.15)",
+                        "danger":               "#ef4444",
+                        "danger-muted":         "rgba(239,68,68,0.15)",
+                        "info":                 "#818cf8",
+                        "info-muted":           "rgba(129,140,248,0.15)",
                     },
                     fontFamily: {
                         "display": ["Manrope", "Noto Sans", "sans-serif"],
-                        "body": ["Manrope", "Noto Sans", "sans-serif"]
+                        "body":    ["Manrope", "Noto Sans", "sans-serif"],
+                        "mono":    ["'JetBrains Mono'", "ui-monospace", "monospace"],
+                    },
+                    boxShadow: {
+                        "card":        "0 1px 3px rgba(0,0,0,0.3), 0 1px 2px rgba(0,0,0,0.2)",
+                        "card-hover":  "0 4px 16px rgba(0,0,0,0.4), 0 2px 6px rgba(0,0,0,0.3)",
+                        "primary-glow":"0 0 20px rgba(19,127,236,0.35)",
+                        "modal":       "0 24px 48px rgba(0,0,0,0.6)",
+                    },
+                    borderRadius: {
+                        "4xl": "2rem",
+                    },
+                    animation: {
+                        "shimmer":     "shimmer 1.8s infinite linear",
+                        "fade-in":     "fadeIn 0.2s ease-out",
+                        "slide-up":    "slideUp 0.25s cubic-bezier(0.16,1,0.3,1)",
+                        "pulse-soft":  "pulseSoft 2s ease-in-out infinite",
+                    },
+                    keyframes: {
+                        shimmer:    { "0%,100%": { opacity: "0.4" }, "50%": { opacity: "1" } },
+                        fadeIn:     { from: { opacity: "0" }, to: { opacity: "1" } },
+                        slideUp:    { from: { opacity: "0", transform: "translateY(8px)" }, to: { opacity: "1", transform: "translateY(0)" } },
+                        pulseSoft:  { "0%,100%": { opacity: "0.7" }, "50%": { opacity: "1" } },
+                    },
+                    transitionTimingFunction: {
+                        "spring": "cubic-bezier(0.16, 1, 0.3, 1)",
                     },
                 },
             },
         }
     </script>
     <style>
-        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        /* ── Scrollbars ── */
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
         ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 99px; }
         ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        /* ── Typography helpers ── */
         .tabular-nums { font-variant-numeric: tabular-nums; }
-        body { margin: 0; padding: 0; scroll-behavior: smooth; }
-        #root { height: 100vh; width: 100vw; overflow: hidden; }
+        .text-balance { text-wrap: balance; }
+
+        /* ── Selection ── */
+        ::selection { background: rgba(19,127,236,0.25); color: #f1f5f9; }
+
+        /* ── Focus ring ── */
+        .focus-ring:focus-visible { outline: 2px solid #137fec; outline-offset: 2px; }
+
+        /* ── Glassmorphism ── */
+        .glass { background: rgba(255,255,255,0.04); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.07); }
+
+        /* ── Gradient text ── */
+        .gradient-text { background: linear-gradient(135deg, #137fec 0%, #818cf8 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+
+        /* ── Shimmer skeleton ── */
+        .skeleton { background: linear-gradient(90deg, #1e293b 25%, #2d3f55 50%, #1e293b 75%); background-size: 200% 100%; animation: skeletonWave 1.6s infinite; }
+        @keyframes skeletonWave { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+        /* ── Number spin removal ── */
         input[type="number"]::-webkit-inner-spin-button,
-        input[type="number"]::-webkit-outer-spin-button {
-          -webkit-appearance: none;
-          margin: 0;
-        }
+        input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+        /* ── Base reset ── */
+        body { margin: 0; padding: 0; scroll-behavior: smooth; -webkit-font-smoothing: antialiased; }
+        #root { height: 100vh; width: 100vw; overflow: hidden; }
     </style>
 <script type="importmap">
 {
@@ -52,7 +113,9 @@
     "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
     "react/": "https://esm.sh/react@^19.2.3/",
     "react": "https://esm.sh/react@^19.2.3",
-    "recharts": "https://esm.sh/recharts@^3.6.0"
+    "recharts": "https://esm.sh/recharts@^3.6.0",
+    "framer-motion": "https://esm.sh/framer-motion@^11.18.2",
+    "lucide-react": "https://esm.sh/lucide-react@^0.511.0?external=react"
   }
 }
 </script>
