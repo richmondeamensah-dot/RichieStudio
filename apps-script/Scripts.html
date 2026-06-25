@@ -1,0 +1,916 @@
+<script>
+/* ─────────── STATE & UTILS ─────────── */
+const state = {
+  route: 'dashboard',
+  settings: {},
+  products: [],
+  customers: [],
+  sales: [],
+  cart: [],
+  posCustomer: null,
+  posDiscount: 0,
+  posPayment: 'Cash',
+  posSearch: '',
+  posCategory: 'All',
+  loading: false,
+  charts: {}
+};
+
+const api = (fn, ...args) => new Promise((resolve, reject) => {
+  google.script.run.withSuccessHandler(resolve).withFailureHandler(err => reject(err)).withUserObject(null)[fn](...args);
+});
+
+const $ = sel => document.querySelector(sel);
+const $$ = sel => document.querySelectorAll(sel);
+const el = (html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; };
+
+function fmtCurrency(n) {
+  const sym = state.settings.currencySymbol || '₵';
+  const num = Number(n) || 0;
+  return sym + num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtNumber(n) { return Number(n || 0).toLocaleString(); }
+function fmtDate(d) {
+  const dt = new Date(d);
+  return dt.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }) + ' · ' +
+         dt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+function fmtDateShort(d) { return new Date(d).toLocaleDateString(undefined, { day: '2-digit', month: 'short' }); }
+function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function toast(message, kind) {
+  kind = kind || 'success';
+  const colors = {
+    success: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+    error: 'bg-red-500/15 text-red-300 border-red-500/30',
+    info: 'bg-primary/15 text-blue-300 border-primary/30'
+  };
+  const icon = { success: 'check_circle', error: 'error', info: 'info' }[kind];
+  const t = el(`<div class="modal-panel flex items-start gap-3 px-4 py-3 rounded-xl border ${colors[kind]} backdrop-blur-md shadow-2xl max-w-sm">
+    <span class="material-symbols-outlined text-[20px]">${icon}</span>
+    <p class="text-sm font-medium leading-snug">${escapeHtml(message)}</p>
+  </div>`);
+  $('#toast').appendChild(t);
+  setTimeout(() => { t.style.transition = 'opacity .3s, transform .3s'; t.style.opacity = '0'; t.style.transform = 'translateX(20px)'; setTimeout(() => t.remove(), 300); }, 3200);
+}
+
+function showLoader(target) {
+  target.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+    ${Array(4).fill('<div class="skeleton h-28"></div>').join('')}
+    <div class="md:col-span-2 skeleton h-72"></div>
+    <div class="md:col-span-2 skeleton h-72"></div>
+  </div>`;
+}
+
+/* ─────────── MODAL ─────────── */
+function openModal(content, opts) {
+  opts = opts || {};
+  const root = $('#modalRoot');
+  root.innerHTML = '';
+  const overlay = el(`<div class="fixed inset-0 z-40 modal-bg flex items-center justify-center p-4">
+    <div class="modal-panel w-full ${opts.size === 'lg' ? 'max-w-3xl' : 'max-w-md'} card shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-border">
+        <h3 class="font-bold text-lg tracking-tight">${escapeHtml(opts.title || '')}</h3>
+        <button class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-surface-2" data-close>
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <div class="px-6 py-5 max-h-[75vh] overflow-y-auto" data-body></div>
+    </div>
+  </div>`);
+  overlay.querySelector('[data-body]').appendChild(typeof content === 'string' ? el(`<div>${content}</div>`) : content);
+  overlay.addEventListener('click', e => { if (e.target === overlay || e.target.closest('[data-close]')) closeModal(); });
+  root.appendChild(overlay);
+}
+function closeModal() { $('#modalRoot').innerHTML = ''; }
+
+/* ─────────── ROUTING ─────────── */
+const routes = {
+  dashboard: { title: 'Dashboard', render: renderDashboard },
+  pos: { title: 'New Sale', render: renderPOS },
+  sales: { title: 'Sales History', render: renderSales },
+  products: { title: 'Inventory', render: renderProducts },
+  customers: { title: 'Customers', render: renderCustomers },
+  settings: { title: 'Settings', render: renderSettings }
+};
+
+function go(route) {
+  state.route = route;
+  $('#pageTitle').textContent = routes[route].title;
+  $$('[data-route]').forEach(b => b.classList.toggle('active', b.dataset.route === route));
+  const view = $('#view');
+  view.classList.remove('fade-in');
+  view.innerHTML = '';
+  void view.offsetWidth;
+  view.classList.add('fade-in');
+  routes[route].render(view);
+}
+
+/* ─────────── DASHBOARD ─────────── */
+async function renderDashboard(view) {
+  showLoader(view);
+  try {
+    const d = await api('getDashboard');
+    const k = d.kpis;
+    view.innerHTML = `
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        ${kpiCard('Today Revenue', fmtCurrency(k.todayRevenue), 'payments', 'from-primary/20 to-primary/5', '#60a5fa')}
+        ${kpiCard('Sales Today', fmtNumber(k.todayCount), 'shopping_bag', 'from-emerald-500/20 to-emerald-500/5', '#34d399')}
+        ${kpiCard('Inventory Value', fmtCurrency(k.inventoryValue), 'inventory_2', 'from-indigo-500/20 to-indigo-500/5', '#818cf8')}
+        ${kpiCard('Low Stock Items', fmtNumber(k.lowStockCount), 'warning', 'from-amber-500/20 to-amber-500/5', '#fbbf24')}
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4">
+        <div class="card p-6 lg:col-span-2">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <p class="text-xs font-bold uppercase tracking-widest text-slate-500">Revenue · last 7 days</p>
+              <p class="text-2xl font-black mt-1">${fmtCurrency(k.weekRevenue)}</p>
+            </div>
+            <span class="chip chip-blue">Weekly</span>
+          </div>
+          <div class="h-64"><canvas id="trendChart"></canvas></div>
+        </div>
+        <div class="card p-6">
+          <p class="text-xs font-bold uppercase tracking-widest text-slate-500 mb-4">Top Products · 30 days</p>
+          <div class="space-y-3" id="topProducts">
+            ${d.topProducts.length ? d.topProducts.map((p, i) => `
+              <div class="flex items-center gap-3">
+                <div class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold ${i === 0 ? 'bg-primary/20 text-blue-300' : 'bg-surface-2 text-slate-300'}">${i + 1}</div>
+                <div class="flex-1 min-w-0">
+                  <p class="text-sm font-semibold truncate">${escapeHtml(p.name)}</p>
+                  <div class="h-1.5 bg-surface-2 rounded-full mt-1 overflow-hidden">
+                    <div class="h-full bg-gradient-to-r from-primary to-indigo-400" style="width: ${Math.min(100, (p.qty / d.topProducts[0].qty) * 100)}%"></div>
+                  </div>
+                </div>
+                <span class="text-sm font-bold tabular-nums">${fmtNumber(p.qty)}</span>
+              </div>
+            `).join('') : '<p class="text-sm text-slate-500">No sales yet</p>'}
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+        <div class="card p-6">
+          <div class="flex items-center justify-between mb-4">
+            <p class="text-xs font-bold uppercase tracking-widest text-slate-500">Low Stock Alerts</p>
+            <button class="btn-ghost text-xs" onclick="go('products')">Manage →</button>
+          </div>
+          ${d.lowStock.length ? `
+            <div class="space-y-2">
+              ${d.lowStock.map(p => `
+                <div class="flex items-center justify-between p-3 rounded-lg bg-amber-500/5 border border-amber-500/20">
+                  <div>
+                    <p class="text-sm font-semibold">${escapeHtml(p.name)}</p>
+                    <p class="text-xs text-slate-400">Reorder at ${p.reorderLevel}</p>
+                  </div>
+                  <span class="chip chip-amber">${p.stock} left</span>
+                </div>
+              `).join('')}
+            </div>
+          ` : '<div class="flex flex-col items-center justify-center py-8 text-slate-500"><span class="material-symbols-outlined text-4xl mb-2">verified</span><p class="text-sm">All stock levels healthy</p></div>'}
+        </div>
+
+        <div class="card p-6">
+          <div class="flex items-center justify-between mb-4">
+            <p class="text-xs font-bold uppercase tracking-widest text-slate-500">Recent Sales</p>
+            <button class="btn-ghost text-xs" onclick="go('sales')">View all →</button>
+          </div>
+          ${d.recentSales.length ? `
+            <div class="space-y-2">
+              ${d.recentSales.map(s => `
+                <button class="w-full flex items-center justify-between p-3 rounded-lg hover:bg-surface-2 transition-colors text-left" onclick="viewReceipt('${s.id}')">
+                  <div>
+                    <p class="text-sm font-semibold">${escapeHtml(s.receiptNo)}</p>
+                    <p class="text-xs text-slate-400">${escapeHtml(s.customerName)} · ${fmtDateShort(s.date)}</p>
+                  </div>
+                  <span class="text-sm font-bold tabular-nums">${fmtCurrency(s.total)}</span>
+                </button>
+              `).join('')}
+            </div>
+          ` : '<p class="text-sm text-slate-500">No sales yet — start your first sale.</p>'}
+        </div>
+      </div>
+    `;
+
+    drawTrendChart(d.trend);
+  } catch (e) { toast(e.message || e, 'error'); }
+}
+
+function kpiCard(label, value, icon, gradient, iconColor) {
+  return `<div class="card card-hover p-5 relative overflow-hidden">
+    <div class="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-gradient-to-br ${gradient} blur-xl"></div>
+    <div class="relative">
+      <div class="flex items-center justify-between">
+        <p class="text-[10px] font-bold uppercase tracking-widest text-slate-500">${label}</p>
+        <span class="material-symbols-outlined text-[18px]" style="color:${iconColor}">${icon}</span>
+      </div>
+      <p class="mt-3 text-2xl md:text-3xl font-black tabular-nums tracking-tight">${value}</p>
+    </div>
+  </div>`;
+}
+
+function drawTrendChart(trend) {
+  const ctx = document.getElementById('trendChart');
+  if (!ctx) return;
+  if (state.charts.trend) state.charts.trend.destroy();
+  const labels = trend.map(t => fmtDateShort(t.date));
+  const data = trend.map(t => t.total);
+  const grad = ctx.getContext('2d').createLinearGradient(0, 0, 0, 240);
+  grad.addColorStop(0, 'rgba(19,127,236,0.45)');
+  grad.addColorStop(1, 'rgba(19,127,236,0.00)');
+  state.charts.trend = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets: [{ data, borderColor: '#137fec', backgroundColor: grad, borderWidth: 2.5, fill: true, tension: 0.35, pointRadius: 3, pointBackgroundColor: '#137fec', pointBorderColor: '#0f172a', pointBorderWidth: 2, pointHoverRadius: 5 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0f172a', borderColor: '#334155', borderWidth: 1, padding: 10, titleColor: '#f1f5f9', bodyColor: '#cbd5e1', displayColors: false, callbacks: { label: c => fmtCurrency(c.parsed.y) } } },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: '#64748b', font: { size: 11, weight: '600' } } },
+        y: { grid: { color: '#334155', drawBorder: false }, ticks: { color: '#64748b', font: { size: 11 }, callback: v => fmtCurrency(v) } }
+      }
+    }
+  });
+}
+
+/* ─────────── POS ─────────── */
+async function renderPOS(view) {
+  view.innerHTML = '<div class="skeleton h-96"></div>';
+  if (!state.products.length) state.products = await api('listProducts');
+  if (!state.customers.length) state.customers = await api('listCustomers');
+  state.posCustomer = state.posCustomer || state.customers.find(c => c.name === 'Walk-in Customer') || state.customers[0];
+
+  const categories = ['All', ...Array.from(new Set(state.products.map(p => p.category)))];
+
+  view.innerHTML = `
+    <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+      <!-- Products -->
+      <div class="lg:col-span-3 card p-4">
+        <div class="flex flex-col sm:flex-row gap-3 mb-4">
+          <div class="relative flex-1">
+            <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-[20px]">search</span>
+            <input id="posSearch" type="text" class="field pl-10" placeholder="Search product or SKU…" value="${escapeHtml(state.posSearch)}">
+          </div>
+          <select id="posCategory" class="field sm:w-44">
+            ${categories.map(c => `<option ${c === state.posCategory ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+          </select>
+        </div>
+        <div id="posGrid" class="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-[calc(100vh-260px)] overflow-y-auto pr-1"></div>
+      </div>
+
+      <!-- Cart -->
+      <div class="lg:col-span-2 card p-4 flex flex-col" style="min-height: 60vh;">
+        <div class="flex items-center justify-between mb-3">
+          <p class="font-bold text-lg tracking-tight">Cart</p>
+          ${state.cart.length ? `<button class="btn-ghost text-xs" onclick="clearCart()"><span class="material-symbols-outlined text-[16px]">delete_sweep</span>Clear</button>` : ''}
+        </div>
+
+        <button id="customerBtn" class="w-full flex items-center justify-between p-3 rounded-lg bg-bg border border-border hover:border-primary/40 transition-colors mb-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-8 h-8 rounded-full bg-primary/15 flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[18px] text-blue-300">person</span>
+            </div>
+            <div class="min-w-0 text-left">
+              <p class="text-sm font-semibold truncate">${escapeHtml(state.posCustomer ? state.posCustomer.name : 'Select customer')}</p>
+              <p class="text-[11px] text-slate-500 truncate">${escapeHtml(state.posCustomer && state.posCustomer.phone ? state.posCustomer.phone : 'Tap to change')}</p>
+            </div>
+          </div>
+          <span class="material-symbols-outlined text-slate-500">chevron_right</span>
+        </button>
+
+        <div id="cartList" class="flex-1 overflow-y-auto -mx-1 px-1 mb-3"></div>
+
+        <div id="cartTotals" class="space-y-1.5 text-sm border-t border-border pt-3 mb-3"></div>
+
+        <button id="checkoutBtn" class="btn-primary justify-center py-3 text-base" disabled>
+          <span class="material-symbols-outlined">credit_card</span>Checkout
+        </button>
+      </div>
+    </div>
+  `;
+
+  $('#posSearch').addEventListener('input', e => { state.posSearch = e.target.value; renderPOSGrid(); });
+  $('#posCategory').addEventListener('change', e => { state.posCategory = e.target.value; renderPOSGrid(); });
+  $('#customerBtn').addEventListener('click', openCustomerPicker);
+  $('#checkoutBtn').addEventListener('click', openCheckout);
+
+  renderPOSGrid();
+  renderCart();
+}
+
+function renderPOSGrid() {
+  const grid = $('#posGrid');
+  if (!grid) return;
+  const q = state.posSearch.toLowerCase();
+  const cat = state.posCategory;
+  const filtered = state.products.filter(p => {
+    const matchCat = cat === 'All' || p.category === cat;
+    const matchQ = !q || p.name.toLowerCase().includes(q) || String(p.sku).toLowerCase().includes(q);
+    return matchCat && matchQ;
+  });
+  if (!filtered.length) {
+    grid.innerHTML = '<div class="col-span-full flex flex-col items-center justify-center py-12 text-slate-500"><span class="material-symbols-outlined text-4xl mb-2">search_off</span><p class="text-sm">No products match</p></div>';
+    return;
+  }
+  grid.innerHTML = filtered.map(p => {
+    const out = Number(p.stock) <= 0;
+    return `<button class="product-tile ${out ? 'out' : ''}" onclick="addToCart('${p.id}')" ${out ? 'disabled' : ''}>
+      <div class="flex items-start justify-between mb-2">
+        <span class="chip chip-slate">${escapeHtml(p.category)}</span>
+        ${Number(p.stock) <= Number(p.reorderLevel) ? `<span class="chip chip-amber">${p.stock}</span>` : `<span class="text-[11px] text-slate-500 font-semibold">${p.stock} ${escapeHtml(p.unit)}</span>`}
+      </div>
+      <p class="text-sm font-bold leading-snug line-clamp-2">${escapeHtml(p.name)}</p>
+      <p class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(p.sku)}</p>
+      <p class="text-lg font-black tabular-nums mt-2 text-blue-300">${fmtCurrency(p.sellPrice)}</p>
+    </button>`;
+  }).join('');
+}
+
+window.addToCart = function(productId) {
+  const p = state.products.find(x => x.id === productId);
+  if (!p) return;
+  const existing = state.cart.find(c => c.productId === productId);
+  if (existing) {
+    if (existing.quantity + 1 > Number(p.stock)) { toast('No more stock', 'error'); return; }
+    existing.quantity++;
+  } else {
+    state.cart.push({ productId: p.id, productName: p.name, sku: p.sku, unitPrice: Number(p.sellPrice), quantity: 1, maxStock: Number(p.stock), unit: p.unit });
+  }
+  renderCart();
+};
+
+window.clearCart = function() { state.cart = []; renderCart(); };
+window.removeFromCart = function(productId) { state.cart = state.cart.filter(c => c.productId !== productId); renderCart(); };
+window.setCartQty = function(productId, qty) {
+  const item = state.cart.find(c => c.productId === productId);
+  if (!item) return;
+  const q = Math.max(1, Math.min(item.maxStock, Number(qty) || 1));
+  item.quantity = q;
+  renderCart();
+};
+window.bumpCartQty = function(productId, delta) {
+  const item = state.cart.find(c => c.productId === productId);
+  if (!item) return;
+  setCartQty(productId, item.quantity + delta);
+};
+
+function renderCart() {
+  const list = $('#cartList');
+  const totals = $('#cartTotals');
+  const btn = $('#checkoutBtn');
+  if (!list) return;
+
+  if (!state.cart.length) {
+    list.innerHTML = `<div class="flex flex-col items-center justify-center h-full text-slate-500 py-10">
+      <span class="material-symbols-outlined text-5xl mb-2">shopping_cart</span>
+      <p class="text-sm font-medium">Cart is empty</p>
+      <p class="text-xs">Tap products to add</p>
+    </div>`;
+    totals.innerHTML = '';
+    btn.disabled = true;
+    return;
+  }
+
+  list.innerHTML = state.cart.map(it => `
+    <div class="flex gap-3 p-3 rounded-lg hover:bg-bg/50 transition-colors group">
+      <div class="flex-1 min-w-0">
+        <p class="text-sm font-semibold leading-tight">${escapeHtml(it.productName)}</p>
+        <p class="text-[11px] text-slate-500 mt-0.5">${fmtCurrency(it.unitPrice)} / ${escapeHtml(it.unit)}</p>
+        <div class="flex items-center gap-2 mt-2">
+          <button class="w-7 h-7 rounded-md bg-surface-2 hover:bg-slate-600 flex items-center justify-center" onclick="bumpCartQty('${it.productId}', -1)">−</button>
+          <input type="number" class="w-14 text-center bg-bg border border-border rounded-md py-1 text-sm font-bold tabular-nums" value="${it.quantity}" onchange="setCartQty('${it.productId}', this.value)">
+          <button class="w-7 h-7 rounded-md bg-surface-2 hover:bg-slate-600 flex items-center justify-center" onclick="bumpCartQty('${it.productId}', 1)">+</button>
+        </div>
+      </div>
+      <div class="text-right flex flex-col justify-between">
+        <button class="text-slate-500 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity" onclick="removeFromCart('${it.productId}')">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+        <p class="text-sm font-black tabular-nums">${fmtCurrency(it.unitPrice * it.quantity)}</p>
+      </div>
+    </div>
+  `).join('');
+
+  const sub = state.cart.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
+  const tax = Math.max(sub - state.posDiscount, 0) * (Number(state.settings.taxRate) || 0) / 100;
+  const total = Math.max(sub - state.posDiscount, 0) + tax;
+
+  totals.innerHTML = `
+    <div class="flex justify-between text-slate-400"><span>Subtotal</span><span class="tabular-nums">${fmtCurrency(sub)}</span></div>
+    ${state.posDiscount > 0 ? `<div class="flex justify-between text-slate-400"><span>Discount</span><span class="tabular-nums">−${fmtCurrency(state.posDiscount)}</span></div>` : ''}
+    ${tax > 0 ? `<div class="flex justify-between text-slate-400"><span>Tax (${state.settings.taxRate}%)</span><span class="tabular-nums">${fmtCurrency(tax)}</span></div>` : ''}
+    <div class="flex justify-between items-baseline pt-2 border-t border-border">
+      <span class="text-sm font-bold uppercase tracking-wider text-slate-300">Total</span>
+      <span class="text-2xl font-black tabular-nums text-white">${fmtCurrency(total)}</span>
+    </div>
+  `;
+  btn.disabled = false;
+}
+
+function openCustomerPicker() {
+  const body = el(`<div>
+    <input type="text" id="custSearch" class="field mb-3" placeholder="Search customers…">
+    <div id="custList" class="space-y-1 max-h-80 overflow-y-auto"></div>
+    <button class="btn-ghost w-full justify-center mt-3 border border-dashed border-border rounded-lg py-3" id="newCustBtn">
+      <span class="material-symbols-outlined text-[18px]">add</span> New customer
+    </button>
+  </div>`);
+  const renderList = (q) => {
+    const filtered = state.customers.filter(c => !q || c.name.toLowerCase().includes(q.toLowerCase()) || (c.phone || '').includes(q));
+    body.querySelector('#custList').innerHTML = filtered.map(c => `
+      <button class="w-full text-left p-3 rounded-lg hover:bg-surface-2 flex items-center gap-3" data-id="${c.id}">
+        <div class="w-9 h-9 rounded-full bg-primary/15 flex items-center justify-center text-blue-300 font-bold">${escapeHtml(c.name[0] || '?')}</div>
+        <div class="flex-1 min-w-0">
+          <p class="text-sm font-semibold truncate">${escapeHtml(c.name)}</p>
+          <p class="text-[11px] text-slate-500 truncate">${escapeHtml(c.phone || c.type)}</p>
+        </div>
+        <span class="chip chip-slate">${escapeHtml(c.type)}</span>
+      </button>
+    `).join('');
+    body.querySelectorAll('[data-id]').forEach(b => b.addEventListener('click', () => {
+      state.posCustomer = state.customers.find(c => c.id === b.dataset.id);
+      closeModal(); renderPOS($('#view'));
+    }));
+  };
+  openModal(body, { title: 'Choose customer' });
+  renderList('');
+  body.querySelector('#custSearch').addEventListener('input', e => renderList(e.target.value));
+  body.querySelector('#newCustBtn').addEventListener('click', () => { closeModal(); openCustomerForm(); });
+}
+
+function openCheckout() {
+  const sub = state.cart.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
+  const taxRate = Number(state.settings.taxRate) || 0;
+  let discount = state.posDiscount;
+  let payment = state.posPayment;
+  const computeTotal = () => {
+    const tax = Math.max(sub - discount, 0) * taxRate / 100;
+    return Math.max(sub - discount, 0) + tax;
+  };
+  let paid = computeTotal();
+
+  const body = el(`<div class="space-y-4">
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <label class="lbl">Discount</label>
+        <input type="number" min="0" id="disc" class="field tabular-nums" value="${discount}">
+      </div>
+      <div>
+        <label class="lbl">Amount paid</label>
+        <input type="number" min="0" id="paid" class="field tabular-nums" value="${paid.toFixed(2)}">
+      </div>
+    </div>
+
+    <div>
+      <label class="lbl">Payment method</label>
+      <div class="grid grid-cols-4 gap-2" id="payMethods">
+        ${['Cash','MoMo','Card','Bank'].map(m => `<button data-m="${m}" class="px-3 py-2.5 rounded-lg text-sm font-semibold border ${payment === m ? 'border-primary bg-primary/15 text-white' : 'border-border bg-bg text-slate-300 hover:border-primary/40'}">${m}</button>`).join('')}
+      </div>
+    </div>
+
+    <div>
+      <label class="lbl">Notes (optional)</label>
+      <textarea id="notes" rows="2" class="field" placeholder="Reference, delivery info…"></textarea>
+    </div>
+
+    <div class="rounded-xl bg-bg border border-border p-4 space-y-1.5 text-sm">
+      <div class="flex justify-between text-slate-400"><span>Subtotal</span><span class="tabular-nums" id="sumSub">${fmtCurrency(sub)}</span></div>
+      <div class="flex justify-between text-slate-400"><span>Discount</span><span class="tabular-nums" id="sumDisc">−${fmtCurrency(discount)}</span></div>
+      <div class="flex justify-between text-slate-400"><span>Tax (${taxRate}%)</span><span class="tabular-nums" id="sumTax"></span></div>
+      <div class="flex justify-between text-lg font-black pt-2 border-t border-border"><span>Total</span><span class="tabular-nums text-white" id="sumTotal"></span></div>
+      <div class="flex justify-between text-sm pt-1 text-emerald-400 font-semibold"><span>Change</span><span class="tabular-nums" id="sumChange"></span></div>
+    </div>
+
+    <button id="confirmBtn" class="btn-primary w-full justify-center py-3 text-base">
+      <span class="material-symbols-outlined">check_circle</span>Complete Sale
+    </button>
+  </div>`);
+
+  const update = () => {
+    const tax = Math.max(sub - discount, 0) * taxRate / 100;
+    const total = computeTotal();
+    const change = paid - total;
+    body.querySelector('#sumDisc').textContent = '−' + fmtCurrency(discount);
+    body.querySelector('#sumTax').textContent = fmtCurrency(tax);
+    body.querySelector('#sumTotal').textContent = fmtCurrency(total);
+    body.querySelector('#sumChange').textContent = fmtCurrency(change);
+  };
+
+  body.querySelector('#disc').addEventListener('input', e => { discount = Number(e.target.value) || 0; state.posDiscount = discount; update(); });
+  body.querySelector('#paid').addEventListener('input', e => { paid = Number(e.target.value) || 0; update(); });
+  body.querySelector('#payMethods').addEventListener('click', e => {
+    const b = e.target.closest('[data-m]'); if (!b) return;
+    payment = b.dataset.m; state.posPayment = payment;
+    body.querySelectorAll('[data-m]').forEach(x => {
+      const sel = x.dataset.m === payment;
+      x.className = `px-3 py-2.5 rounded-lg text-sm font-semibold border ${sel ? 'border-primary bg-primary/15 text-white' : 'border-border bg-bg text-slate-300 hover:border-primary/40'}`;
+    });
+  });
+
+  body.querySelector('#confirmBtn').addEventListener('click', async () => {
+    const btn = body.querySelector('#confirmBtn');
+    btn.disabled = true; btn.innerHTML = '<span class="material-symbols-outlined animate-spin">progress_activity</span>Processing…';
+    try {
+      const result = await api('recordSale', {
+        customerId: state.posCustomer && state.posCustomer.id,
+        customerName: state.posCustomer && state.posCustomer.name,
+        items: state.cart.map(({ productId, productName, unitPrice, quantity }) => ({ productId, productName, unitPrice, quantity })),
+        discount, paymentMethod: payment, amountPaid: paid,
+        notes: body.querySelector('#notes').value
+      });
+      closeModal();
+      state.cart = []; state.posDiscount = 0; state.products = [];
+      toast('Sale completed · ' + result.receiptNo);
+      viewReceipt(result.saleId);
+    } catch (e) {
+      btn.disabled = false; btn.innerHTML = '<span class="material-symbols-outlined">check_circle</span>Complete Sale';
+      toast(e.message || 'Failed to record sale', 'error');
+    }
+  });
+
+  openModal(body, { title: 'Checkout · ' + (state.posCustomer ? state.posCustomer.name : ''), size: 'lg' });
+  update();
+}
+
+/* ─────────── RECEIPT ─────────── */
+window.viewReceipt = async function(saleId) {
+  try {
+    const d = await api('getSaleDetail', saleId);
+    const s = d.sale; const items = d.items; const st = d.settings;
+    const body = el(`
+      <div>
+        <div id="printArea" class="bg-white text-slate-900 rounded-lg p-6 max-w-md mx-auto" style="font-family: 'Manrope', sans-serif;">
+          <div class="text-center border-b border-dashed border-slate-300 pb-3 mb-3">
+            <p class="font-black text-xl tracking-tight">${escapeHtml(st.businessName)}</p>
+            <p class="text-xs text-slate-600">${escapeHtml(st.address)}</p>
+            <p class="text-xs text-slate-600">${escapeHtml(st.phone)} · ${escapeHtml(st.email)}</p>
+          </div>
+          <div class="flex justify-between text-xs mb-2">
+            <div><p class="text-slate-500">Receipt</p><p class="font-bold">${escapeHtml(s.receiptNo)}</p></div>
+            <div class="text-right"><p class="text-slate-500">Date</p><p class="font-bold">${fmtDate(s.date)}</p></div>
+          </div>
+          <div class="flex justify-between text-xs mb-3">
+            <div><p class="text-slate-500">Customer</p><p class="font-bold">${escapeHtml(s.customerName)}</p></div>
+            <div class="text-right"><p class="text-slate-500">Payment</p><p class="font-bold">${escapeHtml(s.paymentMethod)}</p></div>
+          </div>
+          <table class="w-full text-xs border-t border-dashed border-slate-300 pt-2">
+            <thead><tr class="text-slate-500"><th class="text-left pb-1">Item</th><th class="text-right pb-1">Qty</th><th class="text-right pb-1">Price</th><th class="text-right pb-1">Total</th></tr></thead>
+            <tbody>
+              ${items.map(it => `<tr><td class="py-1">${escapeHtml(it.productName)}</td><td class="text-right tabular-nums">${it.quantity}</td><td class="text-right tabular-nums">${fmtCurrency(it.unitPrice)}</td><td class="text-right tabular-nums font-semibold">${fmtCurrency(it.lineTotal)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+          <div class="border-t border-dashed border-slate-300 mt-2 pt-2 text-sm space-y-0.5">
+            <div class="flex justify-between text-slate-600"><span>Subtotal</span><span class="tabular-nums">${fmtCurrency(s.subtotal)}</span></div>
+            ${Number(s.discount) > 0 ? `<div class="flex justify-between text-slate-600"><span>Discount</span><span class="tabular-nums">−${fmtCurrency(s.discount)}</span></div>` : ''}
+            ${Number(s.tax) > 0 ? `<div class="flex justify-between text-slate-600"><span>Tax</span><span class="tabular-nums">${fmtCurrency(s.tax)}</span></div>` : ''}
+            <div class="flex justify-between font-black text-base pt-1 border-t border-slate-300 mt-1"><span>TOTAL</span><span class="tabular-nums">${fmtCurrency(s.total)}</span></div>
+            <div class="flex justify-between text-slate-600 pt-1"><span>Paid (${escapeHtml(s.paymentMethod)})</span><span class="tabular-nums">${fmtCurrency(s.amountPaid)}</span></div>
+            <div class="flex justify-between text-slate-600"><span>Change</span><span class="tabular-nums">${fmtCurrency(s.change)}</span></div>
+          </div>
+          <p class="text-center text-[10px] text-slate-500 mt-4 pt-3 border-t border-dashed border-slate-300">${escapeHtml(st.receiptFooter)}</p>
+          <p class="text-center text-[10px] text-slate-400 mt-1">Served by ${escapeHtml(s.cashier)}</p>
+        </div>
+        <div class="flex gap-2 mt-4 justify-center">
+          <button class="btn-ghost" onclick="window.print()"><span class="material-symbols-outlined text-[18px]">print</span>Print</button>
+          <button class="btn-ghost" onclick="closeModal()"><span class="material-symbols-outlined text-[18px]">close</span>Close</button>
+        </div>
+      </div>
+    `);
+    openModal(body, { title: 'Receipt ' + s.receiptNo, size: 'lg' });
+  } catch (e) { toast(e.message || 'Cannot load receipt', 'error'); }
+};
+
+/* ─────────── SALES HISTORY ─────────── */
+async function renderSales(view) {
+  view.innerHTML = '<div class="skeleton h-96"></div>';
+  try {
+    const sales = await api('listSales', 200);
+    state.sales = sales;
+    const totalToday = sales.filter(s => new Date(s.date).toDateString() === new Date().toDateString() && s.status !== 'Voided').reduce((a, s) => a + Number(s.total), 0);
+    view.innerHTML = `
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+        ${kpiCard('Total Sales', fmtNumber(sales.length), 'receipt_long', 'from-primary/20 to-primary/5', '#60a5fa')}
+        ${kpiCard('Today Revenue', fmtCurrency(totalToday), 'payments', 'from-emerald-500/20 to-emerald-500/5', '#34d399')}
+        ${kpiCard('Voided', fmtNumber(sales.filter(s => s.status === 'Voided').length), 'cancel', 'from-red-500/20 to-red-500/5', '#f87171')}
+      </div>
+      <div class="card overflow-hidden">
+        <div class="p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+          <input id="salesSearch" type="text" class="field sm:max-w-xs" placeholder="Search receipt or customer…">
+          <button class="btn-primary" onclick="go('pos')"><span class="material-symbols-outlined text-[18px]">add_shopping_cart</span>New Sale</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="tbl">
+            <thead><tr><th>Receipt</th><th>Date</th><th>Customer</th><th>Items</th><th class="text-right">Total</th><th>Payment</th><th>Status</th><th></th></tr></thead>
+            <tbody id="salesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const renderRows = (q) => {
+      const lc = q.toLowerCase();
+      const rows = sales.filter(s => !q || s.receiptNo.toLowerCase().includes(lc) || s.customerName.toLowerCase().includes(lc));
+      const tbody = $('#salesBody');
+      if (!rows.length) { tbody.innerHTML = '<tr><td colspan="8" class="text-center text-slate-500 py-12">No sales match.</td></tr>'; return; }
+      tbody.innerHTML = rows.map(s => `
+        <tr class="cursor-pointer" onclick="viewReceipt('${s.id}')">
+          <td class="font-bold">${escapeHtml(s.receiptNo)}</td>
+          <td class="text-slate-400">${fmtDate(s.date)}</td>
+          <td>${escapeHtml(s.customerName)}</td>
+          <td class="text-slate-400">—</td>
+          <td class="text-right font-bold tabular-nums">${fmtCurrency(s.total)}</td>
+          <td><span class="chip chip-slate">${escapeHtml(s.paymentMethod)}</span></td>
+          <td>${s.status === 'Paid' ? '<span class="chip chip-green">Paid</span>' : s.status === 'Voided' ? '<span class="chip chip-red">Voided</span>' : '<span class="chip chip-amber">'+escapeHtml(s.status)+'</span>'}</td>
+          <td class="text-right" onclick="event.stopPropagation()">
+            ${s.status !== 'Voided' ? `<button class="btn-ghost text-xs" onclick="confirmVoid('${s.id}','${escapeHtml(s.receiptNo)}')"><span class="material-symbols-outlined text-[16px]">undo</span></button>` : ''}
+          </td>
+        </tr>
+      `).join('');
+    };
+    renderRows('');
+    $('#salesSearch').addEventListener('input', e => renderRows(e.target.value));
+  } catch (e) { toast(e.message || e, 'error'); }
+}
+
+window.confirmVoid = function(id, receipt) {
+  const body = el(`<div>
+    <p class="text-sm text-slate-300">Void receipt <strong>${escapeHtml(receipt)}</strong>? Stock will be restored.</p>
+    <div class="flex gap-2 mt-5 justify-end">
+      <button class="btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn-danger" id="voidYes"><span class="material-symbols-outlined text-[16px]">undo</span>Void Sale</button>
+    </div>
+  </div>`);
+  openModal(body, { title: 'Confirm Void' });
+  body.querySelector('#voidYes').addEventListener('click', async () => {
+    try { await api('voidSale', id); closeModal(); toast('Sale voided'); state.products = []; renderSales($('#view')); }
+    catch (e) { toast(e.message || 'Failed', 'error'); }
+  });
+};
+
+/* ─────────── PRODUCTS ─────────── */
+async function renderProducts(view) {
+  view.innerHTML = '<div class="skeleton h-96"></div>';
+  try {
+    state.products = await api('listProducts');
+    const totalValue = state.products.reduce((a, p) => a + Number(p.costPrice) * Number(p.stock), 0);
+    const lowStock = state.products.filter(p => Number(p.stock) <= Number(p.reorderLevel)).length;
+
+    view.innerHTML = `
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        ${kpiCard('Products', fmtNumber(state.products.length), 'inventory_2', 'from-primary/20 to-primary/5', '#60a5fa')}
+        ${kpiCard('Stock Value', fmtCurrency(totalValue), 'savings', 'from-emerald-500/20 to-emerald-500/5', '#34d399')}
+        ${kpiCard('Low Stock', fmtNumber(lowStock), 'warning', 'from-amber-500/20 to-amber-500/5', '#fbbf24')}
+        ${kpiCard('Categories', fmtNumber(new Set(state.products.map(p => p.category)).size), 'category', 'from-indigo-500/20 to-indigo-500/5', '#818cf8')}
+      </div>
+      <div class="card overflow-hidden">
+        <div class="p-4 flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
+          <input id="prodSearch" type="text" class="field sm:max-w-xs" placeholder="Search products…">
+          <button class="btn-primary" onclick="openProductForm()"><span class="material-symbols-outlined text-[18px]">add</span>Add Product</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="tbl">
+            <thead><tr><th>SKU</th><th>Product</th><th>Category</th><th class="text-right">Cost</th><th class="text-right">Price</th><th class="text-right">Margin</th><th class="text-right">Stock</th><th></th></tr></thead>
+            <tbody id="prodBody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const renderRows = (q) => {
+      const lc = q.toLowerCase();
+      const rows = state.products.filter(p => !q || p.name.toLowerCase().includes(lc) || String(p.sku).toLowerCase().includes(lc) || (p.category || '').toLowerCase().includes(lc));
+      const tbody = $('#prodBody');
+      if (!rows.length) { tbody.innerHTML = '<tr><td colspan="8" class="text-center text-slate-500 py-12">No products match.</td></tr>'; return; }
+      tbody.innerHTML = rows.map(p => {
+        const cost = Number(p.costPrice), sell = Number(p.sellPrice);
+        const margin = cost > 0 ? ((sell - cost) / cost * 100) : 0;
+        const low = Number(p.stock) <= Number(p.reorderLevel);
+        return `<tr>
+          <td class="font-mono text-xs text-slate-400">${escapeHtml(p.sku)}</td>
+          <td class="font-semibold">${escapeHtml(p.name)}</td>
+          <td><span class="chip chip-slate">${escapeHtml(p.category)}</span></td>
+          <td class="text-right tabular-nums text-slate-400">${fmtCurrency(p.costPrice)}</td>
+          <td class="text-right tabular-nums font-bold">${fmtCurrency(p.sellPrice)}</td>
+          <td class="text-right tabular-nums font-semibold ${margin > 30 ? 'text-emerald-400' : 'text-amber-400'}">${margin.toFixed(0)}%</td>
+          <td class="text-right">${low ? `<span class="chip chip-amber">${p.stock} ${escapeHtml(p.unit)}</span>` : `<span class="font-bold tabular-nums">${p.stock}</span> <span class="text-xs text-slate-500">${escapeHtml(p.unit)}</span>`}</td>
+          <td class="text-right">
+            <button class="btn-ghost text-xs" onclick='openProductForm(${JSON.stringify(p).replace(/'/g, "&#39;")})'><span class="material-symbols-outlined text-[16px]">edit</span></button>
+            <button class="btn-ghost text-xs text-red-400" onclick="confirmDeleteProduct('${p.id}','${escapeHtml(p.name)}')"><span class="material-symbols-outlined text-[16px]">delete</span></button>
+          </td>
+        </tr>`;
+      }).join('');
+    };
+    renderRows('');
+    $('#prodSearch').addEventListener('input', e => renderRows(e.target.value));
+  } catch (e) { toast(e.message || e, 'error'); }
+}
+
+window.openProductForm = function(p) {
+  p = p || { sku: '', name: '', category: '', unit: 'piece', costPrice: 0, sellPrice: 0, stock: 0, reorderLevel: 0 };
+  const body = el(`<form class="space-y-3">
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">SKU</label><input name="sku" class="field" value="${escapeHtml(p.sku)}" required></div>
+      <div><label class="lbl">Category</label><input name="category" class="field" value="${escapeHtml(p.category)}" placeholder="Cement, Steel…"></div>
+    </div>
+    <div><label class="lbl">Product name</label><input name="name" class="field" value="${escapeHtml(p.name)}" required></div>
+    <div class="grid grid-cols-3 gap-3">
+      <div><label class="lbl">Unit</label><input name="unit" class="field" value="${escapeHtml(p.unit)}" placeholder="piece, bag…"></div>
+      <div><label class="lbl">Cost price</label><input name="costPrice" type="number" step="0.01" class="field tabular-nums" value="${p.costPrice}"></div>
+      <div><label class="lbl">Sell price</label><input name="sellPrice" type="number" step="0.01" class="field tabular-nums" value="${p.sellPrice}" required></div>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">Opening stock</label><input name="stock" type="number" class="field tabular-nums" value="${p.stock}"></div>
+      <div><label class="lbl">Reorder level</label><input name="reorderLevel" type="number" class="field tabular-nums" value="${p.reorderLevel}"></div>
+    </div>
+    <div class="flex gap-2 justify-end pt-2">
+      <button type="button" class="btn-ghost" onclick="closeModal()">Cancel</button>
+      <button type="submit" class="btn-primary"><span class="material-symbols-outlined text-[18px]">save</span>Save</button>
+    </div>
+  </form>`);
+  body.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(body).entries());
+    if (p.id) data.id = p.id;
+    try { await api('saveProduct', data); closeModal(); state.products = []; toast('Product saved'); renderProducts($('#view')); }
+    catch (err) { toast(err.message || 'Failed', 'error'); }
+  });
+  openModal(body, { title: p.id ? 'Edit Product' : 'New Product', size: 'lg' });
+};
+
+window.confirmDeleteProduct = function(id, name) {
+  const body = el(`<div>
+    <p class="text-sm text-slate-300">Delete <strong>${escapeHtml(name)}</strong>? Existing sales records stay intact.</p>
+    <div class="flex gap-2 mt-5 justify-end">
+      <button class="btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn-danger" id="delYes"><span class="material-symbols-outlined text-[16px]">delete</span>Delete</button>
+    </div>
+  </div>`);
+  openModal(body, { title: 'Confirm Delete' });
+  body.querySelector('#delYes').addEventListener('click', async () => {
+    try { await api('deleteProduct', id); closeModal(); toast('Deleted'); state.products = []; renderProducts($('#view')); }
+    catch (e) { toast(e.message || 'Failed', 'error'); }
+  });
+};
+
+/* ─────────── CUSTOMERS ─────────── */
+async function renderCustomers(view) {
+  view.innerHTML = '<div class="skeleton h-96"></div>';
+  try {
+    state.customers = await api('listCustomers');
+    view.innerHTML = `
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        ${kpiCard('Customers', fmtNumber(state.customers.length), 'groups', 'from-primary/20 to-primary/5', '#60a5fa')}
+        ${kpiCard('Contractors', fmtNumber(state.customers.filter(c => c.type === 'Contractor').length), 'engineering', 'from-indigo-500/20 to-indigo-500/5', '#818cf8')}
+        ${kpiCard('Trade', fmtNumber(state.customers.filter(c => c.type === 'Trade').length), 'storefront', 'from-emerald-500/20 to-emerald-500/5', '#34d399')}
+        ${kpiCard('Walk-in', fmtNumber(state.customers.filter(c => c.type === 'Walk-in').length), 'directions_walk', 'from-amber-500/20 to-amber-500/5', '#fbbf24')}
+      </div>
+      <div class="card overflow-hidden">
+        <div class="p-4 flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
+          <input id="custSearch" type="text" class="field sm:max-w-xs" placeholder="Search customers…">
+          <button class="btn-primary" onclick="openCustomerForm()"><span class="material-symbols-outlined text-[18px]">person_add</span>Add Customer</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="tbl">
+            <thead><tr><th>Name</th><th>Phone</th><th>Type</th><th class="text-right">Credit Limit</th><th class="text-right">Balance</th><th></th></tr></thead>
+            <tbody id="custBody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const renderRows = (q) => {
+      const lc = q.toLowerCase();
+      const rows = state.customers.filter(c => !q || c.name.toLowerCase().includes(lc) || (c.phone || '').includes(q));
+      const tbody = $('#custBody');
+      if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" class="text-center text-slate-500 py-12">No customers.</td></tr>'; return; }
+      tbody.innerHTML = rows.map(c => `<tr>
+        <td>
+          <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-full bg-primary/15 flex items-center justify-center text-blue-300 font-bold">${escapeHtml(c.name[0] || '?')}</div>
+            <div><p class="font-semibold">${escapeHtml(c.name)}</p><p class="text-xs text-slate-500">${escapeHtml(c.email || '')}</p></div>
+          </div>
+        </td>
+        <td class="text-slate-300">${escapeHtml(c.phone || '—')}</td>
+        <td><span class="chip ${c.type === 'Contractor' ? 'chip-blue' : c.type === 'Trade' ? 'chip-green' : 'chip-slate'}">${escapeHtml(c.type)}</span></td>
+        <td class="text-right tabular-nums">${fmtCurrency(c.creditLimit)}</td>
+        <td class="text-right tabular-nums ${Number(c.balance) > 0 ? 'text-amber-400 font-bold' : ''}">${fmtCurrency(c.balance)}</td>
+        <td class="text-right">
+          <button class="btn-ghost text-xs" onclick='openCustomerForm(${JSON.stringify(c).replace(/'/g, "&#39;")})'><span class="material-symbols-outlined text-[16px]">edit</span></button>
+          ${c.name !== 'Walk-in Customer' ? `<button class="btn-ghost text-xs text-red-400" onclick="confirmDeleteCustomer('${c.id}','${escapeHtml(c.name)}')"><span class="material-symbols-outlined text-[16px]">delete</span></button>` : ''}
+        </td>
+      </tr>`).join('');
+    };
+    renderRows('');
+    $('#custSearch').addEventListener('input', e => renderRows(e.target.value));
+  } catch (e) { toast(e.message || e, 'error'); }
+}
+
+window.openCustomerForm = function(c) {
+  c = c || { name: '', phone: '', email: '', address: '', type: 'Walk-in', creditLimit: 0 };
+  const body = el(`<form class="space-y-3">
+    <div><label class="lbl">Full name</label><input name="name" class="field" value="${escapeHtml(c.name)}" required></div>
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">Phone</label><input name="phone" class="field" value="${escapeHtml(c.phone)}"></div>
+      <div><label class="lbl">Email</label><input name="email" type="email" class="field" value="${escapeHtml(c.email)}"></div>
+    </div>
+    <div><label class="lbl">Address</label><textarea name="address" rows="2" class="field">${escapeHtml(c.address)}</textarea></div>
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <label class="lbl">Type</label>
+        <select name="type" class="field">
+          ${['Walk-in','Trade','Contractor','Wholesale'].map(t => `<option ${c.type === t ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </div>
+      <div><label class="lbl">Credit limit</label><input name="creditLimit" type="number" step="0.01" class="field tabular-nums" value="${c.creditLimit}"></div>
+    </div>
+    <div class="flex gap-2 justify-end pt-2">
+      <button type="button" class="btn-ghost" onclick="closeModal()">Cancel</button>
+      <button type="submit" class="btn-primary"><span class="material-symbols-outlined text-[18px]">save</span>Save</button>
+    </div>
+  </form>`);
+  body.addEventListener('submit', async e => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(body).entries());
+    if (c.id) data.id = c.id;
+    try { await api('saveCustomer', data); closeModal(); state.customers = []; toast('Customer saved'); renderCustomers($('#view')); }
+    catch (err) { toast(err.message || 'Failed', 'error'); }
+  });
+  openModal(body, { title: c.id ? 'Edit Customer' : 'New Customer' });
+};
+
+window.confirmDeleteCustomer = function(id, name) {
+  const body = el(`<div>
+    <p class="text-sm text-slate-300">Delete <strong>${escapeHtml(name)}</strong>?</p>
+    <div class="flex gap-2 mt-5 justify-end">
+      <button class="btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn-danger" id="delYes">Delete</button>
+    </div>
+  </div>`);
+  openModal(body, { title: 'Confirm Delete' });
+  body.querySelector('#delYes').addEventListener('click', async () => {
+    try { await api('deleteCustomer', id); closeModal(); toast('Deleted'); state.customers = []; renderCustomers($('#view')); }
+    catch (e) { toast(e.message || 'Failed', 'error'); }
+  });
+};
+
+/* ─────────── SETTINGS ─────────── */
+async function renderSettings(view) {
+  const s = state.settings;
+  view.innerHTML = `
+    <div class="max-w-2xl">
+      <div class="card p-6">
+        <p class="text-xs font-bold uppercase tracking-widest text-slate-500 mb-4">Business Profile</p>
+        <form id="settingsForm" class="space-y-3">
+          <div><label class="lbl">Business name</label><input name="businessName" class="field" value="${escapeHtml(s.businessName || '')}"></div>
+          <div><label class="lbl">Tagline</label><input name="businessTagline" class="field" value="${escapeHtml(s.businessTagline || '')}"></div>
+          <div><label class="lbl">Address</label><textarea name="address" rows="2" class="field">${escapeHtml(s.address || '')}</textarea></div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="lbl">Phone</label><input name="phone" class="field" value="${escapeHtml(s.phone || '')}"></div>
+            <div><label class="lbl">Email</label><input name="email" type="email" class="field" value="${escapeHtml(s.email || '')}"></div>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div><label class="lbl">Currency code</label><input name="currency" class="field" value="${escapeHtml(s.currency || 'GHS')}"></div>
+            <div><label class="lbl">Symbol</label><input name="currencySymbol" class="field" value="${escapeHtml(s.currencySymbol || '₵')}"></div>
+            <div><label class="lbl">Tax rate %</label><input name="taxRate" type="number" step="0.01" class="field tabular-nums" value="${s.taxRate || 0}"></div>
+          </div>
+          <div><label class="lbl">Receipt footer</label><textarea name="receiptFooter" rows="2" class="field">${escapeHtml(s.receiptFooter || '')}</textarea></div>
+          <div class="flex justify-end pt-2">
+            <button class="btn-primary" type="submit"><span class="material-symbols-outlined text-[18px]">save</span>Save Changes</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card p-6 mt-4">
+        <p class="text-xs font-bold uppercase tracking-widest text-slate-500 mb-2">About</p>
+        <p class="text-sm text-slate-300">BuildPro is a Google Apps Script web app backed by the connected spreadsheet. All data — products, customers, sales, settings — lives in your sheet and you stay in full control.</p>
+        <p class="text-xs text-slate-500 mt-3">Open the backing spreadsheet from your Google Drive to inspect raw data or run advanced reports.</p>
+      </div>
+    </div>
+  `;
+  $('#settingsForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData($('#settingsForm')).entries());
+    try { state.settings = await api('saveSettings', data); toast('Settings saved'); }
+    catch (err) { toast(err.message || 'Failed', 'error'); }
+  });
+}
+
+/* ─────────── BOOT ─────────── */
+document.addEventListener('click', e => {
+  const route = e.target.closest('[data-route]');
+  if (route) go(route.dataset.route);
+});
+$('#refreshBtn').addEventListener('click', () => { state.products = []; state.customers = []; go(state.route); });
+$('#quickSale').addEventListener('click', () => go('pos'));
+$('#mobileMenu').addEventListener('click', () => $('#sidebar').classList.toggle('hidden'));
+
+(async function boot() {
+  try {
+    state.settings = await api('getSettings');
+    go('dashboard');
+  } catch (e) {
+    $('#view').innerHTML = `<div class="card p-8 text-center max-w-md mx-auto mt-12">
+      <span class="material-symbols-outlined text-5xl text-amber-400">warning</span>
+      <p class="font-bold mt-3">Setup required</p>
+      <p class="text-sm text-slate-400 mt-1">${escapeHtml(e.message || 'Run setupSpreadsheet() from the Apps Script editor.')}</p>
+    </div>`;
+  }
+})();
+</script>
