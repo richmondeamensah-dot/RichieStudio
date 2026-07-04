@@ -1,19 +1,19 @@
 # RichieStudio — Design & Engineering Guide
 
 ## Project Overview
-**FinSight FP&A Suite** — A financial planning & analysis tool built with React 19, TypeScript, Vite, and Tailwind CSS (CDN). Uses Recharts for data visualisation and Google Generative AI.
+**RichieStudio** — A Replit-style browser IDE built with React 19, TypeScript, Vite, and Tailwind CSS 4. Create projects from templates, edit HTML/CSS/JS with syntax highlighting, run them in a sandboxed live preview with console capture, and pair-program with Google Generative AI.
 
 ## Stack
 - **Framework**: React 19 + TypeScript
 - **Build**: Vite 6
-- **Styling**: Tailwind CSS (CDN) with custom dark-mode design tokens
+- **Styling**: Tailwind CSS 4 (bundled via `@tailwindcss/vite`; design tokens in `index.css` `@theme`)
 - **Icons**: Material Symbols Outlined (Google)
 - **Animations**: Framer Motion
-- **Charts**: Recharts
-- **Fonts**: Manrope (display + body)
+- **AI**: @google/genai (optional; needs `GEMINI_API_KEY` in `.env.local`)
+- **Fonts**: Manrope (display + body), JetBrains Mono (code)
 
 ## Branch
-Develop on `claude/website-design-skills-WEEvp`.
+Develop on `claude/replit-clone-builder-8nk7ea`.
 
 ---
 
@@ -142,19 +142,30 @@ const item = { hidden: { opacity: 0, y: 12 }, visible: { opacity: 1, y: 0 } };
 ## File Structure
 ```
 /
-├── App.tsx              # Root — routing, global state
-├── index.html           # Tailwind CDN config, fonts, design tokens
-├── index.tsx            # React root mount
-├── types.ts             # Shared TypeScript types
+├── App.tsx                  # Root — switches between Home and Workspace
+├── index.html               # Fonts, favicon, root mount
+├── index.css                # Tailwind 4 entry — @theme design tokens, base styles
+├── index.tsx                # React root mount
+├── types.ts                 # Shared TypeScript types
 ├── components/
-│   ├── Header.tsx       # Top bar — title, actions
-│   └── Sidebar.tsx      # Left nav
-└── pages/
-    ├── Dashboard.tsx    # Executive overview (charts + KPIs)
-    ├── Budget.tsx       # Master budget control
-    ├── Planning.tsx     # Forecast spreadsheet
-    ├── Reports.tsx      # P&L statement
-    └── DataManagement.tsx
+│   ├── Editor.tsx           # Custom code editor (highlight overlay + textarea)
+│   ├── EditorTabs.tsx       # Open-file tabs
+│   ├── FileExplorer.tsx     # File tree — create/rename/delete
+│   ├── PreviewPane.tsx      # Sandboxed iframe live preview
+│   ├── ConsolePanel.tsx     # Captured console output
+│   └── AiAssistant.tsx      # Gemini chat panel with applyable file edits
+├── pages/
+│   ├── Home.tsx             # Project dashboard + template gallery
+│   └── Workspace.tsx        # IDE shell — layout, file ops, run loop
+├── services/
+│   ├── storageService.ts    # localStorage project CRUD
+│   ├── templates.ts         # Starter templates
+│   └── geminiService.ts     # AI assistant API + file-edit parsing
+└── utils/
+    ├── ide.ts               # Path/tree/language helpers
+    ├── highlight.ts         # Regex syntax highlighter
+    ├── preview.ts           # Virtual-FS → single-doc bundler + console bridge
+    └── design.ts            # Framer Motion variants
 ```
 
 ## Code Style

@@ -1,38 +1,68 @@
+import { GoogleGenAI } from '@google/genai';
+import { ChatMessage } from '../types';
 
-import { GoogleGenAI } from "@google/genai";
+// ─── AI coding assistant (Gemini) ────────────────────────────────────────────
 
-/**
- * Analyzes financial performance data using the Gemini 3 Pro model.
- * Provides deep insights into risks, trends, and strategic FP&A recommendations.
- */
-export const analyzeFinancialData = async (data: any): Promise<string> => {
-  // Directly initialize GoogleGenAI with process.env.API_KEY.
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-  
-  const prompt = `
-    As a world-class FP&A analyst, analyze the following financial performance data.
-    Identify key risks, positive trends, and provide 3 strategic recommendations.
-    
-    Data Context:
-    ${JSON.stringify(data, null, 2)}
-    
-    Format the response in clean Markdown.
-  `;
+export const hasApiKey = (): boolean => Boolean(process.env.API_KEY);
 
-  try {
-    // Using gemini-3-pro-preview for complex text tasks involving reasoning and financial analysis.
-    const response = await ai.models.generateContent({
-      model: 'gemini-3-pro-preview',
-      contents: prompt,
-      config: {
-        // Optional thinking budget to enhance the model's analytical depth.
-        thinkingConfig: { thinkingBudget: 4000 }
-      },
-    });
-    // Accessing .text directly as a property from GenerateContentResponse.
-    return response.text || "No analysis generated.";
-  } catch (error) {
-    console.error("Gemini Analysis Error:", error);
-    return "Failed to generate AI analysis. Check console for details.";
+export interface FileEdit {
+  path: string;
+  content: string;
+}
+
+export interface AssistantReply {
+  text: string;
+  edits: FileEdit[];
+}
+
+const SYSTEM_INSTRUCTION = `You are the built-in AI pair programmer of RichieStudio, a browser IDE for HTML/CSS/JS projects (no build step, no npm — external libraries only via CDN <script> tags).
+
+When the user asks you to write or change code, reply with a short explanation followed by one fenced code block PER FILE you create or modify. Tag each block with the file path on the fence line like:
+
+\`\`\`html file=index.html
+...full file contents...
+\`\`\`
+
+Rules:
+- Always output the COMPLETE file contents in each block, never fragments or diffs.
+- Only include files you actually change or add.
+- Keep explanations brief; the code is the deliverable.`;
+
+/** Extract \`\`\`lang file=path ...\`\`\` blocks from the model's markdown reply. */
+export const parseFileEdits = (markdown: string): FileEdit[] => {
+  const edits: FileEdit[] = [];
+  const re = /```[^\n`]*?file=([^\s`]+)[^\n`]*\n([\s\S]*?)```/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(markdown)) !== null) {
+    edits.push({ path: m[1].trim(), content: m[2].replace(/\n$/, '') + '\n' });
   }
+  return edits;
+};
+
+export const askAssistant = async (
+  history: ChatMessage[],
+  files: Record<string, string>
+): Promise<AssistantReply> => {
+  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+  const filesContext = Object.entries(files)
+    .map(([path, content]) => `--- ${path} ---\n${content}`)
+    .join('\n\n');
+
+  const contents = history.map((m) => ({
+    role: m.role === 'user' ? 'user' : 'model',
+    parts: [{ text: m.text }],
+  }));
+  // Prepend the current project state to the latest user message
+  const last = contents[contents.length - 1];
+  last.parts[0].text = `Current project files:\n\n${filesContext}\n\n---\n\nUser request: ${last.parts[0].text}`;
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-3-pro-preview',
+    contents,
+    config: { systemInstruction: SYSTEM_INSTRUCTION },
+  });
+
+  const text = response.text ?? 'No response generated.';
+  return { text, edits: parseFileEdits(text) };
 };

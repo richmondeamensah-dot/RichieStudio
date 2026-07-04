@@ -1,5 +1,5 @@
 {
-  "name": "CB - Budgeting Tool",
-  "description": "A comprehensive Financial Planning and Analysis platform with real-time dashboarding, scenario planning, P&L reporting, and AI-driven insights. Supports Google Sheets and CSV data integration.",
+  "name": "RichieStudio",
+  "description": "A Replit-style browser IDE: create projects from templates, edit HTML/CSS/JS with syntax highlighting, see a live preview with console output, and build with an AI pair programmer.",
   "requestFramePermissions": []
 }

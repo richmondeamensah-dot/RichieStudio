@@ -1,20 +1,35 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# RichieStudio
 
-# Run and deploy your AI Studio app
+A Replit-style IDE that runs entirely in your browser — create a project from a
+template, edit HTML/CSS/JS with syntax highlighting, and watch it run in a live
+preview with a real console. Build your own apps and websites with zero setup.
 
-This contains everything you need to run your app locally.
+## Features
 
-View your app in AI Studio: https://ai.studio/apps/drive/1Zqoa7P6uil5CObk2p96ZkwL1l3RwTsaI
+- **Project dashboard** — create apps from six starter templates (website,
+  landing page, React app, JS playground, canvas art, blank); projects persist
+  in your browser's local storage.
+- **Code editor** — custom lightweight editor with syntax highlighting for
+  HTML/CSS/JS/JSON/Markdown, line numbers, auto-indent, bracket auto-close and
+  2-space tabs.
+- **File explorer** — create, rename and delete files; nested folders via
+  paths like `src/app.js`; tabbed editing.
+- **Live preview** — your project is bundled into a sandboxed iframe and
+  re-runs as you type (auto-run) or on demand (Run).
+- **Console** — `console.log/info/warn/error`, runtime errors and unhandled
+  promise rejections from the running app are captured and displayed.
+- **AI pair programmer** — optional Gemini-powered assistant that proposes
+  complete file edits you can apply with one click.
+- **Export** — download any project as a single self-contained HTML file.
 
-## Run Locally
+## Run locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Node.js
 
+1. Install dependencies: `npm install`
+2. *(Optional, for the AI assistant)* set `GEMINI_API_KEY` in `.env.local`
+3. Start the dev server: `npm run dev`
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Stack
+
+React 19 · TypeScript · Vite 6 · Tailwind CSS 4 · Framer Motion · Google GenAI
